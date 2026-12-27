@@ -6,12 +6,14 @@ export const SLOTS: Slot[] = ["morning", "afternoon", "evening"];
 export type Signal =
   | "stop" | "sensitive" | "abuse" | "human" | "received" | "paid"
   | "yes" | "no" | "want" | "rto" | "not_ordered" | "prepaid" | "discount"
-  | "wrong_address" | "no_landmark" | "no_attempt" | "asap" | "any_slot"
+  | "wrong_address" | "wrong_pincode" | "address_ok" | "no_landmark" | "no_attempt" | "asap" | "any_slot"
   | "ask_order" | "ask_identity" | "ask_when" | "thanks" | "greeting" | "off_topic";
 
 export interface AddressParts {
   line1?: string;
   landmark?: string;
+  /** The rest of the street, sent when we had asked for the landmark. */
+  street?: string;
   pincode?: string;
   /** A pincode-like number that cannot be a pincode, such as 40002. */
   badPincode?: string;

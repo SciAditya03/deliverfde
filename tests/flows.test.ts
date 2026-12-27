@@ -105,8 +105,9 @@ describe("workflows", () => {
   it("cash not ready: switches to prepaid", async () => {
     const t = await open("COD_NOT_READY");
     await t.say("Can I pay by UPI?");
-    expect(await t.say("yes")).toMatch(/payment link/);
-    expect(t.tms().ndr.payment_mode).toBe("PREPAID");
+    expect(await t.say("yes")).toMatch(/Payment link: https:\/\/pay\.dellivery\.example\/DLV/);
+    expect(t.tms().ndr.payment_mode).toBe("PREPAID_PENDING");
+    expect((await db.one("SELECT payment_mode FROM ndr_cases WHERE id = $1", [t.c.id]))!.payment_mode).toBe("PREPAID_PENDING"); // a link was sent, nothing is paid yet
   });
   it("discount request: no promise, then still rescues the order", async () => {
     const t = await open("CUSTOMER_REFUSED");
@@ -195,19 +196,46 @@ describe("a TMS that misbehaves", () => {
     const args = { tenantId: t.tenant.id, caseId: t.c.id, ndrId: t.c.ndr_id, awb: t.c.awb, action: "reattempt" as const, payload: { date: "2026-12-23", slot: "evening" }, actor: "agent" };
     expect((await writes.writeToTms({ ...args, budgetMs: 1_500 })).status).toBe("pending");
     const other = await o.opsWrite(t.id, { reattempt: { date: "2026-12-24", slot: "morning" } }, "desk", NOW);
-    expect(other).toMatchObject({ status: "rejected", error: expect.stringContaining("Already booked") });
+    expect(other).toMatchObject({ status: "rejected", error: expect.stringContaining("still being sent") });
     mock.options.down = false;
     await writes.sweepWrites();
     expect(await t.say("yes")).toMatch(/^Done/);
     expect(t.tms().reattempts).toHaveLength(1);
   });
-  it("a changed slot after booking goes to the desk, not to the TMS", async () => {
+  it("a change of mind after booking replaces the slot, only after a fresh yes, also when it goes back", async () => {
     const t = await open("CUSTOMER_NOT_REACHABLE");
     await t.say("tomorrow evening");
     await t.say("yes");
-    expect(await t.say("actually come on Thursday morning")).toMatch(/double booking/);
+    expect(await t.say("actually morning please")).toMatch(/confirm.*Wed 23 Dec.*morning/);
+    expect(t.tms().reattempts).toHaveLength(1);
+    await t.say("yes");
+    await t.say("sorry, evening was better");
+    await t.say("yes");
+    expect(t.tms().reattempts.map((r) => r.slot)).toEqual(["evening", "morning", "evening"]);
+    expect(new Set(t.tms().writes.map((w) => w.key)).size).toBe(3);
+  });
+  it("cancelling after booking is confirmed first; undoing a return needs a person", async () => {
+    const t = await open("CUSTOMER_NOT_REACHABLE");
+    await t.say("tomorrow evening");
+    await t.say("yes");
+    expect(await t.say("cancel it, I don't want it")).toMatch(/YES to confirm/);
+    expect(t.tms().rto).toBe(false);
+    await t.say("yes");
+    expect(t.tms().rto).toBe(true);
+    expect(await t.say("sorry, please deliver tomorrow morning")).toMatch(/Our team will check/);
     expect(t.tms().reattempts).toHaveLength(1);
     expect((await t.conv()).mode).toBe("human");
+  });
+  it("sandbox shipments share one phone, so STOP covers only that shipment there", async () => {
+    const key = mock.createTenant(0);
+    const make = async () => {
+      const r = await fetch(`${process.env.TMS_BASE_URL}/v1/sandbox/ndr`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ reason_code: "ADDRESS_ISSUE" }) });
+      const c = (await cases.fetchCase(await tenants.tenantForKey(key), (await r.json()).awb, "test"))!;
+      return o.startConversation(c.id, "eval", NOW);
+    };
+    const first = await make();
+    await o.handleCustomerMessage(first.conversationId, "STOP", null, NOW);
+    expect((await make()).messages).toHaveLength(1);
   });
   it("the same message delivered twice is handled once", async () => {
     const t = await open("CUSTOMER_NOT_REACHABLE");
@@ -241,9 +269,9 @@ it("imports the paginated backlog in resumable steps without contacting anyone, 
   await db.query("DELETE FROM rate_limits");
   expect(await sync.syncNdr(live, 2)).toMatchObject({ added: 30, backlogDone: true });
   expect(await db.query("SELECT 1 FROM conversations WHERE tenant_id = 'live'")).toHaveLength(0);
-  mock.addNdr(process.env.TMS_API_KEY!, {});
+  mock.addNdr(process.env.TMS_API_KEY!, {}); // appended on the last page, like the real sandbox
   await db.query("DELETE FROM rate_limits");
-  expect(await sync.syncNdr(live, 2)).toMatchObject({ added: 1 });
+  expect(await sync.syncNdr(live, 3)).toMatchObject({ added: 1 });
   expect(await db.query("SELECT 1 FROM conversations WHERE tenant_id = 'live'")).toHaveLength(1);
   const { overview, listCases } = await import("@/lib/metrics");
   expect(await overview("live")).toMatchObject({ total_ndr: 231, contacted: 1, rescued: 0 });

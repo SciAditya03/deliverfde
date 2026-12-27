@@ -35,11 +35,12 @@ export class MockTms {
     t.order.push(ndr.awb);
     return ndr;
   }
-  addNdr(key: string, over: Record<string, any> = {}) {
+  /** kind "S" marks shipments made through /v1/sandbox/ndr: ids start with NDRS and all share one phone, as in the real sandbox. */
+  addNdr(key: string, over: Record<string, any> = {}, kind = "") {
     const t = this.tenants.get(key)!;
     const base = JSON.parse(this.seed[t.seq % this.seed.length]);
     const n = ++t.seq;
-    const id = `${key.slice(5, 11).toUpperCase()}N${n}`;
+    const id = `${kind}${key.slice(5, 11).toUpperCase()}N${n}`;
     return this.add(t, { ...base, ...over, ndr_id: `NDR${id}`, awb: `DLV${id}`, attempted_at: new Date().toISOString(), customer: { ...base.customer, phone: `9${String(100000000 + n * 7919 + t.order.length)}`, ...over.customer } });
   }
   shipment(key: string, awb: string) {
@@ -52,7 +53,7 @@ export class MockTms {
       const roll = Math.random();
       const { errorRate = 0, lostResponseRate = 0 } = this.options;
       const isWrite = req.method === "POST" && req.url!.startsWith("/v1/shipments");
-      if (this.options.down || (roll < errorRate && !req.url!.includes("/tenants"))) return this.reply(req, res, 500, { error: "internal error" });
+      if (this.options.down || (roll < errorRate && !req.url!.includes("/tenants"))) return this.reply(req, res, 500, { error: { code: "INTERNAL", message: "Upstream timeout" } });
       const { status, data, headers } = this.handle(req, body);
       if (isWrite && status < 300 && roll < errorRate + lostResponseRate) {
         this.requests.push({ method: req.method!, path: req.url!, at: Date.now(), status: -1 });
@@ -76,10 +77,10 @@ export class MockTms {
     const p = url.pathname;
     if (req.method === "POST" && p === "/v1/sandbox/tenants") return { status: 201, data: { api_key: this.createTenant() } };
     const t = this.tenants.get((req.headers.authorization ?? "").replace("Bearer ", ""));
-    if (!t) return { status: 401, data: { error: "invalid api key" } };
+    if (!t) return { status: 401, data: { error: { message: "invalid api key" } } };
     const now = Date.now();
     t.hits = t.hits.filter((h) => h > now - 60_000);
-    if (t.hits.length >= (this.options.rateLimit ?? 30)) return { status: 429, data: { error: "rate limited" }, headers: { "retry-after": String(Math.ceil((t.hits[0] + 60_000 - now) / 1000)) } };
+    if (t.hits.length >= (this.options.rateLimit ?? 30)) return { status: 429, data: { error: { message: "rate limited" } }, headers: { "retry-after": String(Math.ceil((t.hits[0] + 60_000 - now) / 1000)) } };
     t.hits.push(now);
 
     if (p === "/v1/ndr") {
@@ -87,17 +88,17 @@ export class MockTms {
       if (awb) return { status: 200, data: { data: t.shipments.has(awb) ? [t.shipments.get(awb)!.ndr] : [], next_page: null } };
       const page = Number(url.searchParams.get("page") ?? 1), per = Math.min(50, Number(url.searchParams.get("per_page") ?? 50));
       const status = url.searchParams.get("status");
-      const all = [...t.order].reverse().map((a) => t.shipments.get(a)!.ndr).filter((n) => !status || n.status === status);
-      return { status: 200, data: { data: all.slice((page - 1) * per, page * per), page, next_page: page * per < all.length ? page + 1 : null } };
+      const all = t.order.map((a) => t.shipments.get(a)!.ndr).filter((n) => !status || n.status === status);
+      return { status: 200, data: { data: all.slice((page - 1) * per, page * per), page, per_page: per, total: all.length, next_page: page * per < all.length ? page + 1 : null } };
     }
-    if (p === "/v1/sandbox/ndr") return { status: 201, data: this.addNdr(t.key, { reason_code: body.reason_code, customer: { name: body.customer_name ?? "Test Customer", preferred_language: body.language ?? null } }) };
+    if (p === "/v1/sandbox/ndr") return { status: 201, data: this.addNdr(t.key, { reason_code: body.reason_code, customer: { name: body.customer_name ?? "Test Customer", preferred_language: body.language ?? null, phone: "9167021521" } }, "S") };
     if (p === "/v1/webhooks") return { status: 201, data: { ok: true } };
     const pin = p.match(/^\/v1\/pincodes\/(.+)$/)?.[1];
-    if (pin) return !/^[1-9]\d{5}$/.test(pin) ? { status: 400, data: { error: "invalid pincode" } } : { status: 200, data: { pincode: pin, serviceable: !pin.startsWith("99"), city: null } };
+    if (pin) return !/^[1-9]\d{5}$/.test(pin) ? { status: 200, data: { pincode: pin, valid: false, serviceable: false } } : { status: 200, data: { pincode: pin, valid: true, serviceable: !pin.startsWith("99") } };
     const m = p.match(/^\/v1\/shipments\/([^/]+)(?:\/(.+))?$/);
     const s = m && t.shipments.get(decodeURIComponent(m[1]));
-    if (!m || !s) return { status: 404, data: { error: "not found" } };
-    if (!m[2]) return { status: 200, data: { awb: m[1], status: s.rto ? "RTO" : s.reattempts.length ? "REATTEMPT_SCHEDULED" : "NDR", address: s.ndr.address, payment_mode: s.ndr.payment_mode, reattempts: s.reattempts, opted_out: s.optOut, timeline: s.timeline } };
+    if (!m || !s) return { status: 404, data: { error: { message: "not found" } } };
+    if (!m[2]) return { status: 200, data: { ...this.view(s), timeline: s.timeline } };
 
     const key = req.headers["idempotency-key"] as string | undefined;
     if (key && t.idempotency.has(key)) { const r = t.idempotency.get(key)!; return { status: r.status, data: r.body }; }
@@ -106,24 +107,29 @@ export class MockTms {
     return result;
   }
 
+  private view(s: Shipment) {
+    const last = s.reattempts.at(-1) ?? null;
+    return { awb: s.ndr.awb, status: s.rto ? "RTO_CONFIRMED" : last ? "REATTEMPT_SCHEDULED" : "NDR", next_attempt: last, address: s.ndr.address, payment_mode: s.ndr.payment_mode,
+      payment_link: s.ndr.payment_mode === "COD" ? null : `https://pay.dellivery.example/${s.ndr.awb}`, opted_out: s.optOut };
+  }
   private write(s: Shipment, action: string, body: any, key?: string): { status: number; data: any } {
     const clock = this.options.now?.() ?? new Date();
     if (action === "reattempt") {
-      if (!["morning", "afternoon", "evening"].includes(body.slot)) return { status: 422, data: { error: "invalid slot" } };
+      if (!["morning", "afternoon", "evening"].includes(body.slot)) return { status: 422, data: { error: { message: "invalid slot" } } };
       const problem = dateProblem(body.date, undefined, clock);
-      if (problem === "sunday" || problem === "too_far" || problem === "past") return { status: 422, data: { error: `date not allowed: ${problem} (today ${todayIst(clock)}, max ${addDays(todayIst(clock), 3)})` } };
+      if (problem === "sunday" || problem === "too_far" || problem === "past") return { status: 422, data: { error: { message: `date not allowed: ${problem} (today ${todayIst(clock)}, max ${addDays(todayIst(clock), 3)})` } } };
       s.reattempts.push({ date: body.date, slot: body.slot });
       s.ndr.status = "closed";
     } else if (action === "address") {
-      if (!/^[1-9]\d{5}$/.test(body.pincode) || body.pincode.startsWith("99")) return { status: 422, data: { error: "pincode not serviceable" } };
+      if (!/^[1-9]\d{5}$/.test(body.pincode) || body.pincode.startsWith("99")) return { status: 422, data: { error: { message: "pincode not serviceable" } } };
       s.ndr.address = { ...s.ndr.address, ...body };
-    } else if (action === "payment-mode") s.ndr.payment_mode = "PREPAID";
+    } else if (action === "payment-mode") s.ndr.payment_mode = "PREPAID_PENDING";
     else if (action === "rto") { s.rto = true; s.ndr.status = "closed"; }
     else if (action === "opt-out") s.optOut = true;
-    else return { status: 404, data: { error: "not found" } };
+    else return { status: 404, data: { error: { message: "not found" } } };
     s.writes.push({ action, body, key });
     s.timeline.push({ event: action, at: new Date().toISOString(), ...body });
-    return { status: 200, data: { ok: true, awb: s.ndr.awb } };
+    return { status: 200, data: this.view(s) };
   }
 }
 

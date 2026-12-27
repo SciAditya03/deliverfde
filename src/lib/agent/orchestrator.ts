@@ -161,6 +161,10 @@ export async function handleCustomerMessage(id: string, text: string, clientId: 
     const actionable = u.dayOffset !== undefined || u.slot || u.address || u.signals.some((s) => ["prepaid", "rto", "not_ordered", "stop", "sensitive", "asap"].includes(s)) || (u.signals.includes("yes") && conv.memory.awaiting === "confirm");
     if (conv.state === "ESCALATED" && conv.outcome !== "no_reply" && !actionable) return { messages: [] };
 
+    // After a polite close we promised not to write again: answer only if there is something to answer.
+    const talks = actionable || u.signals.some((s) => ["yes", "want", "human", "wrong_address", "discount", "ask_order", "ask_identity", "ask_when", "received", "paid"].includes(s));
+    if (conv.outcome === "closed_politely" && conv.state === "FAILED" && !talks) return { messages: [] };
+
     if (conv.state !== "CUSTOMER_REPLIED") await setState(l, "CUSTOMER_REPLIED");
     const messages = await act(l, u, now);
     await query("UPDATE conversations SET language = $2, memory = $3::jsonb WHERE id = $1", [id, conv.language, json(conv.memory)]);
@@ -265,13 +269,13 @@ async function execute(l: Loaded, plan: Plan, notes: Reply[], meta: Record<strin
       }
       return escalate(l, ctx, { reason: `TMS rejected ${name}: ${result.error}` }, render([...notes, ...done, { key: "write_rejected" }], lang), meta);
     }
-    done.push(...confirmationOf(name, plan, conv.memory, l, now));
+    done.push(...confirmationOf(name, plan, conv.memory, l, now, result.response));
   }
   conv.memory.draft = {};
   delete conv.memory.queued;
   conv.memory.unclear = 0;
   conv.memory.awaiting = "open";
-  const outcome = plan.rto ? "rto" : plan.reattempt ? "rescheduled" : plan.address ? "address_updated" : "prepaid";
+  const outcome = plan.rto ? "rto" : plan.reattempt || conv.memory.done.reattempt ? "rescheduled" : plan.address ? "address_updated" : "prepaid";
   if (!plan.reattempt && !plan.rto && !conv.memory.done.reattempt) done.push({ key: "offer_slot" });
   await tools.close_ndr_case(ctx, outcome);
   await setState(l, "RESOLVED");
@@ -279,7 +283,7 @@ async function execute(l: Loaded, plan: Plan, notes: Reply[], meta: Record<strin
 }
 
 /** Marks a step as done in memory and returns the sentence that tells the customer. */
-function confirmationOf(name: keyof Plan, plan: Plan, memory: Memory, l: Loaded, now: Date): Reply[] {
+function confirmationOf(name: keyof Plan, plan: Plan, memory: Memory, l: Loaded, now: Date, response: any): Reply[] {
   const lang = l.conversation.language;
   if (name === "address") {
     memory.done.address = true;
@@ -289,10 +293,12 @@ function confirmationOf(name: keyof Plan, plan: Plan, memory: Memory, l: Loaded,
   if (name === "prepaid") {
     memory.done.prepaid = true;
     l.ndrCase.payment_mode = "PREPAID";
-    return [{ key: "done_prepaid", params: { amount: l.ndrCase.cod_amount } }];
+    const link = response?.payment_link; // from the TMS, never composed by us
+    return [{ key: "done_prepaid", params: { amount: l.ndrCase.cod_amount } }, ...(typeof link === "string" ? [{ key: "payment_link", params: { link } } as Reply] : [])];
   }
   if (name === "rto") {
     memory.done.rto = true;
+    delete memory.done.reattempt;
     return [{ key: "done_rto" }];
   }
   const { date, slot } = plan.reattempt!;
@@ -383,7 +389,7 @@ export async function opsWrite(conversationId: string, plan: Plan, actor: string
     else if (plan.rto) result = await tools.update_tms_status(ctx, "rto", plan.rto);
     if (result.status === "succeeded" && !result.duplicate) {
       const name = Object.keys(plan)[0] as keyof Plan;
-      const replies = confirmationOf(name, plan, l.conversation.memory, l, now);
+      const replies = confirmationOf(name, plan, l.conversation.memory, l, now, result.response);
       l.conversation.memory.draft = {};
       delete l.conversation.memory.queued;
       await query("UPDATE conversations SET memory = $2::jsonb, state = 'RESOLVED' WHERE id = $1", [conversationId, json(l.conversation.memory)]);

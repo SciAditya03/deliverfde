@@ -22,3 +22,4 @@ export function duration(s: number | null | undefined) {
   return `${(s / 3600).toFixed(1)} h`;
 }
 export const address = (a: any) => [a?.line1, a?.landmark && `near ${a.landmark}`, a?.city, a?.pincode].filter(Boolean).join(", ");
+export const payment = (mode: string) => (/pending/i.test(mode) ? "Prepaid, link sent" : /prepaid/i.test(mode) ? "Prepaid" : mode);

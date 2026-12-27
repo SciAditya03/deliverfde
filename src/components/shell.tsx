@@ -20,7 +20,7 @@ export function ConsoleShell({ user, children }: { user: User; children: ReactNo
       if (document.hidden) return;
       try {
         const r = await api("/api/cron/tick", { method: "POST" });
-        if (!stop && !r.skipped) setSync(r.sync.backlogDone ? "TMS feed up to date" : "Importing the NDR backlog…");
+        if (!stop) setSync(r.skipped ? "Syncing with the TMS" : r.sync.backlogDone ? "TMS feed up to date" : "Importing the NDR backlog…");
       } catch { if (!stop) setSync("TMS not reachable, retrying"); }
     };
     void run();

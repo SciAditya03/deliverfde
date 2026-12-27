@@ -4,7 +4,7 @@ import { ArrowLeft, ExternalLink, Phone } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { EventList } from "@/components/activity";
-import { address, dateTime, inr, LANGUAGES, REASONS, time } from "@/components/format";
+import { address, dateTime, inr, LANGUAGES, payment, REASONS, time } from "@/components/format";
 import { api, Badge, Empty, ErrorNote, Panel, Skeleton, StatusBadge, useApi } from "@/components/ui";
 
 const istDate = (offset: number) => new Date(Date.now() + 5.5 * 3600_000 + offset * 86_400_000).toISOString().slice(0, 10);
@@ -38,7 +38,7 @@ export default function CasePage() {
       <Link href="/console/cases" className="mb-3 inline-flex items-center gap-1 text-sm text-soft hover:text-ink"><ArrowLeft size={14} />NDR cases</Link>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div><h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold tracking-tight">{c.customer_name}<StatusBadge state={conv?.state} outcome={conv?.outcome} mode={conv?.mode} />{c.opted_out && <Badge tone="bad">STOP: do not message</Badge>}{c.source === "eval" && <Badge>Test run</Badge>}</h1>
-          <p className="text-sm text-soft">{c.brand} · {c.items.map((i: any) => i.name).join(", ")} · {inr(c.cod_amount)} {c.payment_mode} · {c.phone_masked} · <span className="font-mono text-xs">{c.awb}</span></p></div>
+          <p className="text-sm text-soft">{c.brand} · {c.items.map((i: any) => i.name).join(", ")} · {inr(c.cod_amount)} {payment(c.payment_mode)} · {c.phone_masked} · <span className="font-mono text-xs">{c.awb}</span></p></div>
         <div className="flex flex-wrap gap-2">
           {!conv && <button className="btn btn-primary" disabled={!!busy} onClick={() => run("start", () => api("/api/agent/start", { body: { case_ids: [id] } }), "Customer contacted.")}>{busy ? "Contacting…" : "Contact customer"}</button>}
           {conv && <Link className="btn" target="_blank" href={`/chat/${conv.id}`}><ExternalLink size={14} />Customer’s view</Link>}
@@ -70,7 +70,7 @@ export default function CasePage() {
           </section>
           <Panel title="Shipment" note={`${REASONS[c.reason_code] ?? c.reason_code}: ${c.courier_remark ?? ""}. Attempt ${c.attempt_no}, ${dateTime(c.attempted_at)}`}>
             <table className="w-full text-left text-sm"><thead className="text-xs text-faint"><tr><th className="pb-1 font-medium" /><th className="pb-1 font-medium">Before</th><th className="pb-1 font-medium">After</th></tr></thead><tbody>
-              {[["Address", address(c.original.address), address(c.address), changed], ["Payment", c.original.payment_mode, c.payment_mode, c.original.payment_mode !== c.payment_mode], ["Next attempt", "none", c.reattempt ? `${c.reattempt.date}, ${c.reattempt.slot}` : "none", !!c.reattempt], ["NDR in TMS", "open", c.tms_status, c.tms_status !== "open"]].map(([k, a, b, diff]) => <tr key={k as string} className="border-t border-line align-top"><td className="py-1.5 pr-3 text-soft">{k}</td><td className="py-1.5 pr-3">{a}</td><td className={`py-1.5 ${diff ? "font-semibold text-brand" : ""}`}>{b}</td></tr>)}</tbody></table>
+              {[["Address", address(c.original.address), address(c.address), changed], ["Payment", c.original.payment_mode, payment(c.payment_mode), c.original.payment_mode !== c.payment_mode], ["Next attempt", "none", c.reattempt ? `${c.reattempt.date}, ${c.reattempt.slot}` : "none", !!c.reattempt], ["NDR in TMS", "open", c.tms_status, c.tms_status !== "open"]].map(([k, a, b, diff]) => <tr key={k as string} className="border-t border-line align-top"><td className="py-1.5 pr-3 text-soft">{k}</td><td className="py-1.5 pr-3">{a}</td><td className={`py-1.5 ${diff ? "font-semibold text-brand" : ""}`}>{b}</td></tr>)}</tbody></table>
             {conv && <div className="mt-4 border-t border-line pt-3">
               <div className="flex flex-wrap gap-2">
                 <button className="btn" onClick={() => setForm(form === "slot" ? null : "slot")}>Schedule re-attempt</button><button className="btn" onClick={() => setForm(form === "address" ? null : "address")}>Correct address</button>

@@ -175,6 +175,7 @@ CREATE TABLE llm_calls (
 
 CREATE TABLE sync_state (
   tenant_id text PRIMARY KEY REFERENCES tenants(id),
+  started_at timestamptz NOT NULL DEFAULT now(),
   next_page int NOT NULL DEFAULT 1,
   backlog_done boolean NOT NULL DEFAULT false,
   lock_until timestamptz,

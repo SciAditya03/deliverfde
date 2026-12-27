@@ -11,6 +11,13 @@ const BEFORE_LANDMARK = String.raw`(?:ke\s+paas|ke\s+pass|k\s+paas|ke\s+saa?mne|
 const UNIT = String.raw`(?:(?:flat|house|plot|door|shop|room|villa|h\.?\s?no|d\.?\s?no|block|tower|wing|floor|makaan|makan|ghar|no|फ्लैट|मकान|घर|प्लॉट|பிளாட்|வீடு|வீட்டு|கதவு|எண்)\s*(?:no\.?|number|num|नंबर|எண்)?\s*[:#.-]?\s*)?[A-Za-z]{0,2}[-/]?\d{1,4}(?:[-/]?[A-Za-z0-9]{1,4})?(?![\d])`;
 const PLACE = /\b(apartments?|apts?|society|residency|enclave|sector|phase|lane|street|road|rd|marg|gali|galli|mohalla|nagar|colony|vihar|layout|cross|main|salai|theru|building|heights|towers?|puram|pet|bagh|chowk|extension|block)\b|नगर|रोड|गली|कॉलोनी|सेक्टर|मोहल्ला|தெரு|நகர்|சாலை/i;
 
+/** First three digits of the pincode for the cities in the pilot and a few metros. The TMS does not return a city. */
+const CITY_OF: Record<string, string> = {
+  "110": "Delhi", "122": "Gurugram", "201": "Noida", "226": "Lucknow", "302": "Jaipur", "380": "Ahmedabad", "400": "Mumbai", "411": "Pune", "500": "Hyderabad",
+  "560": "Bengaluru", "600": "Chennai", "641": "Coimbatore", "700": "Kolkata", "800": "Patna",
+};
+export const cityOf = (pincode: string): string | undefined => CITY_OF[pincode.slice(0, 3)];
+
 const trim = (s: string) => s.replace(/^[\s,.;:।\-–]+|[\s,.;:।\-–]+$/g, "").replace(/\s+/g, " ");
 
 export interface ParsedAddress extends AddressParts {
@@ -75,6 +82,7 @@ export function parseAddress(input: string, expecting?: "line1" | "landmark" | "
   // 4. A bare answer to "which landmark?"
   if (expecting === "landmark" && !out.landmark && !out.line1 && !hasPin) {
     const bare = trim(input);
+    if (PLACE.test(bare) && bare.includes(",")) return { ...out, street: bare, rest: "" };
     const words = bare.split(/\s+/).length;
     if (words <= 6 && !/^(?:yes|no|nahi|haan|ok|okay|none|not|nothing|stop|i|koi|हाँ|नहीं|कोई|ஆம்|இல்லை|kal|tomorrow|what|why|kya)\b/i.test(bare) && !/[?？]/.test(bare) && !/^(?:हाँ|नहीं|कोई|ஆம்|இல்லை)/.test(bare))
       out.landmark = bare;

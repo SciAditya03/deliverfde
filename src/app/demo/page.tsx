@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Phone, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { Chat } from "@/components/chat";
-import { address, LANGUAGES, REASONS } from "@/components/format";
+import { address, LANGUAGES, payment, REASONS } from "@/components/format";
 import { api, Badge, ErrorNote, Logo, StatusBadge, useApi } from "@/components/ui";
 
 const HINTS: Record<string, string> = {
@@ -31,7 +31,7 @@ export default function Demo() {
     setReading(false);
   }
   const rows: [string, string, string][] = conv ? [
-    ["Address", address(conv.original.address), address(conv.address)], ["Payment", conv.original.payment_mode, conv.payment_mode],
+    ["Address", address(conv.original.address), address(conv.address)], ["Payment", conv.original.payment_mode, payment(conv.payment_mode)],
     ["Next attempt", "none", conv.reattempt ? `${conv.reattempt.date}, ${conv.reattempt.slot}` : "none"], ["Return to seller", "no", conv.outcome === "rto" ? "yes" : "no"], ["Messages allowed", "yes", conv.opted_out ? "no, opted out" : "yes"],
   ] : [];
   return (
@@ -62,7 +62,7 @@ export default function Demo() {
             </section>
           )}
         </div>
-        <div className="overflow-hidden rounded-2xl border border-line shadow-sm">{id ? <Chat key={id} id={id} onChange={reload} /> : <div className="grid h-[640px] place-items-center bg-[#ece7df] px-10 text-center text-soft">The customer’s chat opens here once you create a shipment.</div>}</div>
+        <div className="self-start overflow-hidden rounded-2xl border border-line shadow-sm lg:sticky lg:top-5">{id ? <Chat key={id} id={id} onChange={reload} /> : <div className="grid h-[640px] place-items-center bg-[#ece7df] px-10 text-center text-soft">The customer’s chat opens here once you create a shipment.</div>}</div>
       </div>
     </main>
   );

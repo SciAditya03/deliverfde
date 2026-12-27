@@ -41,7 +41,8 @@ const TITLES: Record<WriteAction, string> = {
  *  - a repeated "yes" finds the finished row and sends nothing,
  *  - a lost response is retried with the same key, which the TMS de-duplicates,
  *  - a crash or an outage leaves a pending row that the sweeper finishes later.
- * The key is derived from the content, so the same decision always has the same key.
+ * The key is derived from the content plus a revision number: repeating the latest decision reuses its key,
+ * while a real change of mind (evening -> morning -> evening) gets a new one and replaces the booking in the TMS.
  */
 export async function writeToTms(args: {
   tenantId: string;
@@ -54,8 +55,16 @@ export async function writeToTms(args: {
   budgetMs?: number;
 }): Promise<WriteResult> {
   // For a re-attempt only date and slot identify the decision: a different note must not book twice.
-  const identity = args.action === "reattempt" ? [args.payload.date, args.payload.slot] : args.payload;
-  const idempotencyKey = `ndr-${args.ndrId}-${args.action}-${fingerprint(json(identity)).slice(0, 16)}`;
+  // Stored with sorted keys, because Postgres does not keep the key order of a jsonb value.
+  const identity = (p: any) => json(args.action === "reattempt" ? [p.date, p.slot] : Object.entries(p).sort());
+  const latest = await one<WriteRow>("SELECT * FROM tms_writes WHERE case_id = $1 AND action = $2 ORDER BY id DESC LIMIT 1", [args.caseId, args.action]);
+  const same = latest && identity(latest.payload) === identity(args.payload);
+  if (latest?.status === "pending" && !same) {
+    // Its response may be lost although it was accepted. A newer write could be overtaken by its retry.
+    return { status: "rejected", error: "An earlier change is still being sent to the TMS", attempts: 0 };
+  }
+  const revisions = (await one<{ n: number }>("SELECT count(*)::int AS n FROM tms_writes WHERE case_id = $1 AND action = $2", [args.caseId, args.action]))!.n;
+  const idempotencyKey = same ? latest.idempotency_key : `ndr-${args.ndrId}-${args.action}-${fingerprint(identity(args.payload)).slice(0, 16)}-${revisions + 1}`;
   await query(
     `INSERT INTO tms_writes (tenant_id, case_id, action, payload, idempotency_key, actor)
      VALUES ($1,$2,$3,$4::jsonb,$5,$6) ON CONFLICT DO NOTHING`,
@@ -86,7 +95,7 @@ async function send(row: WriteRow, awb: string, budgetMs: number, background = f
       background,
     });
     await finish(row.id, "succeeded", attempts, null, data);
-    await applyToCase(row);
+    await applyToCase(row, data);
     await addEvent(row.tenant_id, row.case_id, "tms.write", TITLES[row.action], row.actor, {
       action: row.action, payload: row.payload, attempts, idempotency_key: row.idempotency_key,
     });
@@ -115,11 +124,11 @@ async function finish(id: number, status: string, attempts: number, error: strin
 }
 
 /** Mirrors a confirmed write into our copy of the shipment. Runs only after the TMS said yes. */
-async function applyToCase(row: WriteRow) {
+async function applyToCase(row: WriteRow, response: any) {
   const set: Record<WriteAction, [string, unknown[]]> = {
     reattempt: ["reattempt = $2::jsonb, tms_status = 'closed'", [json(row.payload)]],
-    address: ["address = address || $2::jsonb, tms_status = 'closed'", [json(row.payload)]],
-    "payment-mode": ["payment_mode = 'PREPAID', tms_status = 'closed'", []],
+    address: ["address = address || $2::jsonb", [json(row.payload)]],
+    "payment-mode": ["payment_mode = $2", [response?.payment_mode ?? "PREPAID"]],
     rto: ["tms_status = 'closed'", []],
     "opt-out": ["updated_at = now()", []],
   };

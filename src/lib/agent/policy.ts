@@ -1,3 +1,4 @@
+import { cityOf } from "./address";
 import { addDays, availableSlots, dateProblem, nearestSlot, todayIst } from "./dates";
 import { calendarDate, dateLabel, lastDay, say, slotName, slotOption, type Reply } from "./replies";
 import type { Awaiting, Draft, Language, Memory, Plan, Signal, Understanding } from "./types";
@@ -83,13 +84,19 @@ export function decide(u: Understanding, memory: Memory, ctx: PolicyContext): De
   else {
     if (m.draft.rto && (actionable || has("want", "no"))) { delete m.draft.rto; delete m.draft.notOrdered; }
 
-    if (u.address || has("wrong_address")) {
+    if (u.address || has("wrong_address", "wrong_pincode") || (has("address_ok") && info.reason === "ADDRESS_ISSUE" && memory.awaiting !== "confirm" && !m.done.address)) {
       const a = (m.draft.address ??= {});
       if (u.address?.line1) a.line1 = u.address.line1;
+      if (u.address?.street) a.line1 = a.line1 ? `${a.line1}, ${u.address.street}` : u.address.street;
       if (u.address?.landmark) a.landmark = u.address.landmark;
       if (u.address?.pincode && ctx.pincode?.serviceable) {
         a.pincode = u.address.pincode;
-        a.city = ctx.pincode.city || info.address.city;
+        a.city = ctx.pincode.city || cityOf(a.pincode) || info.address.city;
+      }
+      if (has("address_ok") && !a.line1 && memory.awaiting !== "confirm") a.line1 = info.address.line1;
+      if (has("wrong_pincode") && a.pincode && !a.line1) {
+        a.line1 = info.address.line1; // only the pincode was wrong: nothing else to collect
+        a.noLandmark = true;
       }
       if (u.address && !u.address.badPincode && !a.line1 && (a.landmark || a.pincode) && !has("wrong_address") && memory.awaiting !== "line1") a.line1 = info.address.line1;
       if (has("wrong_address") && u.address?.pincode && !a.line1) a.line1 = info.address.line1; // "the pincode is wrong, it is 560038"
@@ -98,6 +105,7 @@ export function decide(u: Understanding, memory: Memory, ctx: PolicyContext): De
         a.city = info.address.city;
       }
     }
+    if (m.draft.address?.line1 && m.draft.address.city) m.draft.address.line1 = m.draft.address.line1.replace(new RegExp(`[,\\s]+${m.draft.address.city}$`, "i"), "");
     if (m.draft.address && !m.draft.address.landmark && (has("no_landmark") || (memory.awaiting === "landmark" && has("no") && !u.address))) m.draft.address.noLandmark = true;
 
     if (has("prepaid")) {
@@ -105,13 +113,15 @@ export function decide(u: Understanding, memory: Memory, ctx: PolicyContext): De
       else m.draft.prepaid = true;
     }
 
-    if (u.dayOffset !== undefined || u.slot || has("asap", "any_slot")) {
-      const old = m.draft.reattempt;
+    // "Today works. Morning, afternoon or evening?" - "Yes please": take the first slot of that day and confirm it.
+    const anyIsFine = has("any_slot") || (memory.awaiting === "slot" && has("yes"));
+    if (u.dayOffset !== undefined || u.slot || has("asap") || anyIsFine) {
+      const old = m.draft.reattempt ?? m.done.reattempt; // "evening instead" keeps the booked day
       let date = u.dayOffset !== undefined ? addDays(todayIst(now), u.dayOffset) : old?.date;
       let slot = u.slot ?? (u.dayOffset !== undefined && old?.date && old.date !== date ? old.slot : old?.slot);
       if (!date && has("asap")) ({ date, slot } = availableSlots(now).find((s) => !slot || s.slot === slot)!);
       else if (!date) date = nearestSlot(addDays(todayIst(now), 1), slot, now).date; // "evening is fine": propose the next working day
-      if (!slot && has("any_slot", "asap")) slot = availableSlots(now).find((s) => s.date === date)?.slot;
+      if (!slot && (anyIsFine || has("asap"))) slot = availableSlots(now).find((s) => s.date === date)?.slot;
       const problem = dateProblem(date!, slot, now);
       if (problem) {
         notes.push({ key: `note_${problem}` });
@@ -134,9 +144,11 @@ export function decide(u: Understanding, memory: Memory, ctx: PolicyContext): De
     const r = m.draft.reattempt;
     const same = m.done.reattempt && r?.date === m.done.reattempt.date && (!r.slot || r.slot === m.done.reattempt.slot) && !m.draft.address && !m.draft.prepaid && !m.draft.rto;
     const doneSummary = summary({ reattempt: m.done.reattempt, rto: m.done.rto }, ctx);
-    m.draft = {};
+    if (same || m.done.rto) m.draft = {};
     if (same || (wantsReturn && m.done.rto)) return stay({ replies: [{ key: "already_done", params: { summary: doneSummary } }], why: "Same request again: nothing to write" });
-    return stay({ effect: "escalate", reason: "Customer wants to change a request that is already with the courier", replies: [{ key: "handover_change", params: { summary: doneSummary } }], why: "Changing a booked re-attempt could double-book the courier" });
+    // A return is final for the agent: the parcel may already be moving. A booked re-attempt is not: the TMS
+    // replaces it, so we confirm the new wish like any other (section 6) and write only after a fresh yes.
+    if (m.done.rto) return stay({ effect: "escalate", reason: "Customer wants the order after confirming a return", replies: [{ key: "handover_change", params: { summary: doneSummary } }], why: "A confirmed return can only be undone by a person" });
   }
 
   // --- 4. Pincode problems ---------------------------------------------------------------------

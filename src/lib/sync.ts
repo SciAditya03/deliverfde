@@ -13,9 +13,13 @@ const PER_PAGE = 50;
 /**
  * Pulls NDR pages from the TMS. Serverless functions are short and the TMS allows 30 requests a minute,
  * so the first import is resumable: each run reads a few pages and stores where it stopped.
- * After that, each run re-reads the feed from page 1 until it meets a page with nothing new.
- * The imported backlog is NOT contacted automatically: 2,000 customers should not get a message
- * because someone deployed. Events that arrive later are.
+ *
+ * After the import, each run looks where new events can be: page 1, then backwards from the last page (the
+ * sandbox appends) until a page has nothing new. It also re-reads one page of the whole feed in turn, because
+ * closing a case removes it from status=open and shifts later events onto pages we have already read.
+ *
+ * Only events from after we went live are contacted automatically: 2,000 customers should not get a message
+ * because someone deployed. The desk can start contact for the backlog from the console.
  */
 export async function syncNdr(tenant: Tenant, maxPages = 4): Promise<{ pages: number; added: number; backlogDone: boolean }> {
   await query("INSERT INTO sync_state (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING", [tenant.id]);
@@ -24,23 +28,38 @@ export async function syncNdr(tenant: Tenant, maxPages = 4): Promise<{ pages: nu
     [tenant.id],
   );
   if (!state) return { pages: 0, added: 0, backlogDone: false };
-  let page: number | null = state.backlog_done ? 1 : state.next_page;
+  const wentLive = new Date(state.started_at).getTime() - 2 * 60_000; // tolerate clock differences
   let backlogDone: boolean = state.backlog_done;
   let pages = 0;
   let added = 0;
   let error: string | null = null;
+
+  async function read(page: number) {
+    const { data } = await tmsRequest(tenant.apiKey, "GET", `/v1/ndr?status=open&page=${page}&per_page=${PER_PAGE}`, { background: true, budgetMs: 40_000 });
+    const fresh = await ingest(tenant, listOf(data), "poll");
+    pages++;
+    added += fresh.length;
+    if (config.autoContact) for (const c of fresh) if (c.attempted_at && new Date(c.attempted_at).getTime() >= wentLive) await startConversation(c.id, "auto");
+    return { fresh: fresh.length, next: (data?.next_page ?? null) as number | null, last: Math.max(1, Math.ceil((data?.total ?? 0) / PER_PAGE)) };
+  }
+  const remember = (nextPage: number) => query("UPDATE sync_state SET next_page = $2, backlog_done = $3 WHERE tenant_id = $1", [tenant.id, nextPage, backlogDone]);
+
   try {
-    while (page && pages < maxPages) {
-      const { data } = await tmsRequest(tenant.apiKey, "GET", `/v1/ndr?status=open&page=${page}&per_page=${PER_PAGE}`, { background: true, budgetMs: 40_000 });
-      const fresh = await ingest(tenant, listOf(data), "poll");
-      pages++;
-      added += fresh.length;
-      if (backlogDone && config.autoContact) for (const c of fresh) await startConversation(c.id, "auto");
-      page = data?.next_page ?? data?.meta?.next_page ?? null;
-      if (!backlogDone) {
-        if (!page) backlogDone = true;
-        await query("UPDATE sync_state SET next_page = $2, backlog_done = $3 WHERE tenant_id = $1", [tenant.id, page ?? 1, backlogDone]);
-      } else if (!fresh.length) break;
+    if (!backlogDone) {
+      let page: number | null = state.next_page;
+      while (page && pages < maxPages) {
+        page = (await read(page)).next;
+        backlogDone = !page;
+        await remember(page ?? 1);
+      }
+    } else {
+      const first = await read(1);
+      for (let p = first.last; p > 1 && pages < maxPages; p--) if (!(await read(p)).fresh) break;
+      if (pages < maxPages && first.last > 2) {
+        const audit = state.next_page > 1 && state.next_page < first.last ? state.next_page : 2;
+        await read(audit);
+        await remember(audit + 1);
+      }
     }
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);

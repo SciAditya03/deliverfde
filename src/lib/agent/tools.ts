@@ -97,13 +97,6 @@ export const reschedule_delivery = (ctx: ToolContext, slot: { date: string; slot
   run(ctx, "reschedule_delivery", slot, async (): Promise<WriteResult> => {
     const problem = dateProblem(slot.date, slot.slot, ctx.now);
     if (problem) return { status: "rejected", error: `Slot not allowed: ${problem}`, attempts: 0 };
-    // One re-attempt per NDR. A pending write counts too: its response may be lost although it was booked.
-    const other = await one(
-      `SELECT payload FROM tms_writes WHERE case_id = $1 AND action = 'reattempt' AND status IN ('succeeded','pending')
-        AND (payload->>'date' <> $2 OR payload->>'slot' <> $3)`,
-      [ctx.case.id, slot.date, slot.slot],
-    );
-    if (other) return { status: "rejected", error: `Already booked for ${other.payload.date} ${other.payload.slot}`, attempts: 0 };
     return write(ctx, "reattempt", { date: slot.date, slot: slot.slot, note: slot.note ?? "Confirmed by customer on chat" });
   }, wrote);
 

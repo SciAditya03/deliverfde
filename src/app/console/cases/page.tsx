@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { address, count, dateTime, inr, LANGUAGES, REASONS } from "@/components/format";
+import { address, count, dateTime, inr, LANGUAGES, payment, REASONS } from "@/components/format";
 import { api, Empty, ErrorNote, PageTitle, Skeleton, SourcePicker, StatusBadge, useApi } from "@/components/ui";
 const STATUS = { "": "Any status", not_contacted: "Not contacted", in_progress: "With the agent", needs_attention: "Needs the desk", rescued: "Rescued", rto: "RTO confirmed", not_recovered: "Not recovered" };
 
@@ -58,7 +58,7 @@ function Cases() {
                 <td className="px-3 py-2"><Link href={`/console/cases/${r.id}`} className="font-medium text-ink hover:text-brand hover:underline">{r.customer_name}</Link><div className="font-mono text-[11px] text-faint">{r.awb} · {r.phone_masked}</div></td>
                 <td className="px-3 py-2">{REASONS[r.reason_code] ?? r.reason_code}<div className="text-xs text-faint">{r.courier_remark}</div></td>
                 <td className="whitespace-nowrap px-3 py-2">{r.brand}</td>
-                <td className="whitespace-nowrap px-3 py-2 tabular-nums">{inr(r.cod_amount)}<div className="text-xs text-faint">{r.payment_mode}</div></td>
+                <td className="whitespace-nowrap px-3 py-2 tabular-nums">{inr(r.cod_amount)}<div className="text-xs text-faint">{payment(r.payment_mode)}</div></td>
                 <td className="hidden max-w-60 truncate px-3 py-2 text-soft 2xl:table-cell" title={address(r.address)}>{address(r.address)}</td>
                 <td className="whitespace-nowrap px-3 py-2">{dateTime(r.attempted_at)}<div className="text-xs text-faint">attempt {r.attempt_no}</div></td>
                 <td className="px-3 py-2">{LANGUAGES[r.language] ?? "–"}</td>

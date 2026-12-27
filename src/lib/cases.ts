@@ -36,7 +36,7 @@ export async function ingest(tenant: Tenant, events: NdrEvent[], source: string)
   const rows = valid.map((e) => ({
     ndr_id: e.ndr_id, awb: e.awb, brand: e.brand ?? "Unknown", reason_code: e.reason_code, courier_remark: e.courier_remark ?? null,
     attempt_no: e.attempt_no ?? null, attempted_at: e.attempted_at ?? null, payment_mode: e.payment_mode ?? "COD", cod_amount: Math.round(e.cod_amount ?? 0),
-    customer_name: e.customer?.name ?? "Customer", phone_masked: maskPhone(e.customer?.phone), phone_hash: fingerprint(e.customer?.phone || e.awb),
+    customer_name: e.customer?.name ?? "Customer", phone_masked: maskPhone(e.customer?.phone), phone_hash: customerKey(e),
     preferred_language: e.customer?.preferred_language ?? null, address: e.address, items: e.items ?? [], tms_status: e.status === "closed" ? "closed" : "open",
     original: { address: e.address, payment_mode: e.payment_mode ?? "COD" },
   }));
@@ -61,6 +61,12 @@ export async function ingest(tenant: Tenant, events: NdrEvent[], source: string)
   }
   return inserted;
 }
+
+/**
+ * Who an opt-out applies to: the phone number. Exception: shipments made with POST /v1/sandbox/ndr (ids start
+ * with NDRS) all carry the same phone, so there one STOP would silence every other test customer.
+ */
+const customerKey = (e: NdrEvent) => fingerprint(!e.customer?.phone ? e.awb : /^NDRS/.test(e.ndr_id) ? `${e.customer.phone}|${e.awb}` : e.customer.phone);
 
 /** The TMS wraps lists as {"data": [...]} or similar; accept the common names. */
 export const listOf = (body: any): NdrEvent[] => (Array.isArray(body) ? body : (body?.data ?? body?.items ?? body?.events ?? body?.ndr ?? body?.results ?? (body?.ndr_id ? [body] : [])));
