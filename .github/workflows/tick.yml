@@ -9,5 +9,9 @@ jobs:
     if: github.repository == 'SciAditya03/deliverfde' # not in forks
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          curl -fsS -m 120 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ vars.APP_URL || 'https://deliverfde.vercel.app' }}/api/cron/tick"
+      - env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_URL: ${{ vars.APP_URL || 'https://deliverfde.vercel.app' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "::notice::CRON_SECRET is not set, nothing to do"; exit 0; fi
+          curl -fsS -m 120 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron/tick"
