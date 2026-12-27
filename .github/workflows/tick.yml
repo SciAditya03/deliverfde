@@ -1,0 +1,12 @@
+# Drives reminders, queued TMS writes and polling when no console is open. Vercel's free plan only allows a daily cron.
+# Set the repository variable APP_URL and the secret CRON_SECRET to switch it on.
+name: Background tick
+on:
+  schedule: [{ cron: "*/5 * * * *" }]
+  workflow_dispatch:
+jobs:
+  tick:
+    if: vars.APP_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS -m 120 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ vars.APP_URL }}/api/cron/tick"

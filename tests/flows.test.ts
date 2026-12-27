@@ -130,6 +130,7 @@ describe("safety", () => {
     await t.say("tomorrow evening");
     expect(await t.say("STOP")).toMatch(/opted out/);
     expect(t.tms()).toMatchObject({ optOut: true, reattempts: [] });
+    expect(await db.query("SELECT action, status, last_error FROM tms_writes WHERE case_id = $1", [t.c.id])).toEqual([{ action: "opt-out", status: "succeeded", last_error: null }]);
     expect(await t.say("hello?")).toBe("");
     expect(await o.sendReminder(t.id)).toBe(false);
     expect(await o.sendOpsMessage(t.id, "hi", "desk")).toBe("opted_out");

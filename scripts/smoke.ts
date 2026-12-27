@@ -55,12 +55,16 @@ async function play(c: any, key: string) {
   if (!ok) failed++;
   console.log(`${ok ? "ok  " : "FAIL"} ${c.conversation_id} ${g.action.padEnd(14)} ${c.language.padEnd(8)} TMS: ${events || "no change"}${ok ? "" : `\n     gold ${JSON.stringify(g)}\n     said ${JSON.stringify(c.customer_turns)}\n     got  ${JSON.stringify(replies)} ${JSON.stringify(s.address)}`}`);
 }
+const pendingBefore = (await call(`${base}/api/health`)).pending_writes;
 // One sandbox tenant per six conversations: each key allows 30 requests a minute.
 const groups = Array.from({ length: Math.ceil(picked.length / 6) }, (_, i) => picked.slice(i * 6, i * 6 + 6));
 await Promise.all(groups.map(async (g) => {
   const { api_key } = await call(`${tms}/v1/sandbox/tenants`, { method: "POST", body: { name: "smoke" } });
   await Promise.all(g.map((c) => play(c, api_key).catch((e) => { failed++; console.log(`FAIL ${c.conversation_id} ${e.message}`); })));
 }));
+// The app's own books must agree with the TMS: nothing may be left in the outbox.
+const stuck = (await call(`${base}/api/health`)).pending_writes - pendingBefore;
+if (stuck > 0) { failed++; console.log(`FAIL ${stuck} write(s) still pending in the app`); }
 times.sort((a, b) => a - b);
 console.log(`\n${picked.length - failed} of ${picked.length} right. Reply time: median ${times[times.length >> 1]} ms, slowest ${times.at(-1)} ms`);
 process.exit(failed ? 1 : 0);

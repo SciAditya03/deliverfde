@@ -15,7 +15,7 @@ export function EventList({ events, withCase = false }: { events: any[]; withCas
         <li key={e.id} className="relative pl-5">
           <i className={`absolute left-0 top-1.5 size-[9px] rounded-full ring-2 ring-white ${DOT.find(([re]) => re.test(e.type))![1]}`} />
           <div className="flex flex-wrap items-baseline justify-between gap-x-3"><span className="font-medium">{e.title}</span><time className="text-xs text-faint">{dateTime(e.created_at)}</time></div>
-          <div className="break-words text-xs text-soft">{withCase && <><Link className="font-medium text-brand hover:underline" href={`/console/cases/${e.case_id}`}>{e.customer_name}, {e.brand}</Link>{" · "}</>}{[eventNote(e), e.actor.includes("@") && `by ${e.actor}`].filter(Boolean).join(" · ")}</div>
+          <div className="break-words text-xs text-soft">{withCase && <><Link className="font-medium text-brand hover:underline" href={`/console/cases/${e.case_id}`}>{e.customer_name}, {e.brand}</Link></>}{[eventNote(e), e.actor.includes("@") && `by ${e.actor}`].filter(Boolean).map((note, i) => (withCase || i > 0 ? ` · ${note}` : note)).join("")}</div>
         </li>
       ))}
     </ol>

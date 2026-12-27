@@ -87,19 +87,14 @@ async function send(row: WriteRow, awb: string, budgetMs: number, background = f
   );
   if (!claimed) return { status: "pending", attempts: 0, error: "already being sent" };
   const tenant = await tenantById(row.tenant_id);
+  let accepted: { data: any; attempts: number };
   try {
-    const { data, attempts } = await tmsRequest(tenant.apiKey, "POST", `/v1/shipments/${encodeURIComponent(awb)}/${row.action}`, {
+    accepted = await tmsRequest(tenant.apiKey, "POST", `/v1/shipments/${encodeURIComponent(awb)}/${row.action}`, {
       body: row.payload,
       idempotencyKey: row.idempotency_key,
       budgetMs,
       background,
     });
-    await finish(row.id, "succeeded", attempts, null, data);
-    await applyToCase(row, data);
-    await addEvent(row.tenant_id, row.case_id, "tms.write", TITLES[row.action], row.actor, {
-      action: row.action, payload: row.payload, attempts, idempotency_key: row.idempotency_key,
-    });
-    return { status: "succeeded", response: data, attempts };
   } catch (e) {
     const err = e instanceof TmsError ? e : new TmsError(String(e), 0);
     const total = row.attempts + err.attempts;
@@ -113,6 +108,14 @@ async function send(row: WriteRow, awb: string, budgetMs: number, background = f
       await query("UPDATE conversations SET mode = 'human', state = 'ESCALATED', escalation_reason = 'TMS write failed repeatedly' WHERE case_id = $1", [row.case_id]);
     return { status: err.uncertain ? "pending" : "rejected", error: err.message, response: err.body, attempts: err.attempts };
   }
+  // Outside the try: an error of our own after the TMS said yes must never be recorded as a TMS failure.
+  const { data, attempts } = accepted;
+  await finish(row.id, "succeeded", attempts, null, data);
+  await applyToCase(row, data);
+  await addEvent(row.tenant_id, row.case_id, "tms.write", TITLES[row.action], row.actor, {
+    action: row.action, payload: row.payload, attempts, idempotency_key: row.idempotency_key,
+  });
+  return { status: "succeeded", response: data, attempts };
 }
 
 async function finish(id: number, status: string, attempts: number, error: string | null, response: unknown) {
@@ -130,7 +133,7 @@ async function applyToCase(row: WriteRow, response: any) {
     address: ["address = address || $2::jsonb", [json(row.payload)]],
     "payment-mode": ["payment_mode = $2", [response?.payment_mode ?? "PREPAID"]],
     rto: ["tms_status = 'closed'", []],
-    "opt-out": ["updated_at = now()", []],
+    "opt-out": ["tms_status = tms_status", []], // nothing to mirror: opt_outs already has it
   };
   const [sql, params] = set[row.action];
   await query(`UPDATE ndr_cases SET ${sql}, updated_at = now() WHERE id = $1`, [row.case_id, ...params]);
