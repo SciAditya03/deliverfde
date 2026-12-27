@@ -24,6 +24,6 @@ npm run smoke -- https://your-app.vercel.app
 
 8. Open the link in an incognito window. If Vercel asks for a login, you are using a deployment URL: use the production domain, or switch off Deployment Protection.
 
-**Background work.** Vercel's free plan runs a cron once a day. For a tick every five minutes, set the repository variable `APP_URL` and the secret `CRON_SECRET` in GitHub (Settings > Secrets and variables > Actions). An open console also drives the background work.
+**Background work.** Vercel's free plan runs a cron once a day. For a tick every five minutes, set the repository secret `CRON_SECRET` in GitHub (Settings > Secrets and variables > Actions). For another address or a fork, edit `.github/workflows/tick.yml`. An open console also drives the background work.
 
 **Elsewhere.** `npm run build` and `npm start` on any Node host with `DATABASE_URL`, `APP_SECRET` and `APP_URL`.
