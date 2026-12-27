@@ -2,6 +2,8 @@
 
 Turn failed delivery attempts into successful customer resolutions.
 
+**Live:** https://deliverfde.vercel.app (try [/demo](https://deliverfde.vercel.app/demo))
+
 When a cash-on-delivery order fails, this app reads the failure from Dellivery's transport system (TMS), writes to the customer on a WhatsApp-style chat in English, Hinglish, Hindi or Tamil, agrees a fix, confirms it, and writes it back to the TMS exactly once. The ops desk sees every step and can take over at any time.
 
 - **Discovery note:** [docs/discovery.md](docs/discovery.md)
@@ -54,6 +56,7 @@ Open http://localhost:3000. Without `DATABASE_URL` the data is kept in `.pglite`
 Last results (27 Dec 2026):
 
 - **Eval:** 300 of 300 right outcomes, 0 double bookings, ₹0.26 per rescued shipment. That is with rules only and an assumed ₹0.15 per proactive message. The rules were written with these conversations in view, so read it as "no regressions", not as accuracy on new customers.
+- **Smoke, live site (https://deliverfde.vercel.app) against the real sandbox:** 48 of 48.
 - **Smoke, local production build against the real sandbox:** 48 of 48, and no write left pending.
 
 ## Feature status

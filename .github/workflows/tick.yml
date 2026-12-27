@@ -9,4 +9,5 @@ jobs:
     if: vars.APP_URL != ''
     runs-on: ubuntu-latest
     steps:
-      - run: curl -fsS -m 120 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ vars.APP_URL }}/api/cron/tick"
+      - run: |
+          curl -fsS -m 120 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ vars.APP_URL }}/api/cron/tick"
